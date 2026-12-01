@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <unistd.h>
 #include <string.h>
 #include <sys/types.h>
@@ -13,6 +14,8 @@
 #include "parser.h"
 #include "packet.h"
 #include "serializer.h"
+#include "message_queue.h"
+
 
 #define PORT 50000
 #define MAX_PAYLOAD_SIZE 1200
@@ -26,9 +29,17 @@ typedef struct{
     struct sockaddr_in remote_addr;
     uint32_t sequence_number;
     atomic_bool running;
+    Message_queue message_queue;
+
+    pthread_t sender_thread;
+    pthread_t reciever_thread;
+
+
+    uint8_t sender_online;
+    uint8_t reciever_online;
 }Node;
 
-
+//------------------------------------------------------------------------------------------------
 void message_displayer(const Packet *packet){
     size_t message_len = packet->header.payload_length;
     if (message_len > MAX_PAYLOAD_SIZE){
@@ -40,8 +51,9 @@ void message_displayer(const Packet *packet){
     printf("Message arrived!\n");
     fwrite(message, 1, message_len, stdout);
     printf("========================================\n");
-
 }
+//------------------------------------------------------------------------------------------------
+
 
 
 //core initilization func
@@ -104,15 +116,71 @@ int node_init(Node *node){
         return -1;
     }
 
+
+    //create message queue(empty)
+    Message_queue queue = {0};
+
+
     node->sockfd = sockfd;
     node->local_addr = recaddr;
     node->remote_addr = sendaddr;
+    node->message_queue = queue;
     atomic_init(&node->running, 1);
+    node->sender_online = 0;
+    node->reciever_online = 0;
+
+
+    pthread_mutex_init(&node->message_queue.mutex_lock, NULL);
+
+        //thread defining
+
+
+    int sender_create_t;
+    int reciever_create_t;
+
+    //create threads
+
+    reciever_create_t = pthread_create(&node->reciever_thread, NULL, reciever_work, node);
+    if(reciever_create_t != 0){
+        printf("Error during reciever thread creation\n");
+        node_shutdown(node);
+        return 1;
+    }
+
+    node->reciever_online = 1;
+
+    sender_create_t = pthread_create(&node->sender_thread, NULL, sender_work, node);
+    if(sender_create_t != 0){
+        printf("Error during sender thread creation!\n");
+
+        atomic_store(&node->running, false);
+        node_shutdown(node);
+
+        return 1;
+    }
+    node->sender_online = 1;
+
+    //node initilization log
+    Event initial_log = {0};
+    char first_log[MAX_PAYLOAD_SIZE] = "Node initilized, all primary systems online.";
+
+    initial_log.event_type = 0;
+    strcpy(initial_log.message, first_log);
+    initial_log.message_time = time(NULL);
+    strcpy(initial_log.sender_id, reciever_ip);
+
+    int push_t;
+
+    if((push_t = message_queue_push(&node->message_queue, &initial_log)) < 0){
+        printf("Error during node logging!\n");
+        node_shutdown(node);
+        return -1;
+    }
 
     return 0;
-
-
 }
+
+
 //welcomer func
 int welcomer(Node *node){
     printf("======================================\n");
@@ -181,7 +249,23 @@ ssize_t node_send(Node *node, const uint8_t *message, size_t message_length){
         return -1;
     }
     else{
-        printf("message has been send successfully!\n");
+        Event sent_event = {0};
+        char own_message_sender[] = "You";
+
+        sent_event.event_type = 2;
+        sent_event.message_time = time(NULL);
+        strcpy(sent_event.message, message);
+        strcpy(sent_event.sender_id, own_message_sender);
+
+        int push_t;
+
+        if((push_t = message_queue_push(&node->message_queue, &sent_event)) < 0){
+        printf("Error during logging!\n");
+        free(buffer);
+        
+        return -1;
+        }
+        
         free(buffer);
         node->sequence_number++;
 
@@ -234,29 +318,69 @@ ssize_t node_recieve(Node *node){
         //packet is configurated now.
 
 
-        message_displayer(&packet);
+        Event rec_event = {0};
+        
+        rec_event.event_type = 1;
+        rec_event.message_time = time(NULL);
+        strcpy(rec_event.sender_id, &node->remote_addr.sin_addr);
+        strcpy(rec_event.message, packet.payload);
+
+        int push_t;
+
+        if((push_t = message_queue_push(&node->message_queue, &rec_event)) < 0){
+            printf("Error during logging!\n");
+            return -1;
+        }
         
         return recieved_bytes;       
     }
 }
 
 
-int node_close(Node *node){
+int node_shutdown(Node *node){
 
     if(node == NULL){
         return -1;
     }
+
+
+    atomic_store(&node->running, false);
+
+
+    int sender_join_t = 0;
+    int reciever_join_t = 0;
+
+    if(node->sender_online == 1){
+
+        sender_join_t = pthread_join(node->sender_thread, NULL);
+    }
+
+    if(node->reciever_online == 1){
+        reciever_join_t = pthread_join(node->reciever_thread, NULL);
+    }
+
+    if(sender_join_t != 0){
+            printf("Sender thread could not joint!");
+            return 1;
+        }
+        if(reciever_join_t != 0){
+            printf("Reciever thread could not joint!");
+            return 1;
+        }
+
     if(node->sockfd < 0){
         return -1;
     }
 
-
     int close_t;
+
     close_t = close(node->sockfd);
 
     if(close_t < 0){
         return -1;
     }
+
+    pthread_mutex_destroy(&node->message_queue.mutex_lock);
 
     node->sockfd = -1;
     return 0;
@@ -359,83 +483,4 @@ void *reciever_work(void *args){
         }
     }
     return NULL;
-
-
-
-    
-
-}
-
-
-
-int main(void){
-    Node node = {0};
-    node.sockfd = -1;
-
-    int welcome_t;
-    if((welcome_t = welcomer(&node)) < 0){
-        return 1;
-    }
-
-    if(node.sockfd < 0){
-        fprintf(stderr, "Node initialization failed!\n");
-        return 1;
-    }
-
-    pthread_t sender_thread;
-    pthread_t reciever_thread;
-
-    int sender_create_t;
-    int reciever_create_t;
-
-    //create threads
-
-    reciever_create_t = pthread_create(&reciever_thread, NULL, reciever_work, &node);
-    if(reciever_create_t != 0){
-        printf("Error during reciever thread creation\n");
-        node_close(&node);
-        return 1;
-    }
-
-
-    sender_create_t = pthread_create(&sender_thread, NULL, sender_work, &node);
-    if(sender_create_t != 0){
-        printf("Error during sender thread creation!\n");
-        atomic_store(&node.running, false);
-
-        pthread_join(reciever_thread, NULL);
-        node_close(&node);
-        return 1;
-    }
-
-
-
-
-
-    //wait until threads finish.
-
-    int sender_join_t;
-    int reciever_join_t;
-
-    sender_join_t = pthread_join(sender_thread, NULL);
-
-    reciever_join_t = pthread_join(reciever_thread, NULL);
-
-    if(sender_join_t != 0){
-        printf("Sender thread could not joint!");
-        return 1;
-    }
-    if(reciever_create_t != 0){
-        printf("Reciever thread could not joint!");
-        return 1;
-    }
-    
-    int close_t;
-
-    if((close_t = node_close(&node)) < 0){
-        printf("Node could not be closed!\n");
-        return 1;
-    }
-
-    return 0;
 }
