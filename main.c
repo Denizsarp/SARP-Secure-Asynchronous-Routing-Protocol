@@ -29,17 +29,21 @@ int main(void){
     pthread_t sender_thread;
     pthread_t receiver_thread;
 
-    if(pthread_create(&globe_thread, NULL, globe_work, &node) != 0){
+    pthread_t *globe_thread_ptr = &globe_thread;
+    pthread_t *sender_thread_ptr = &sender_thread;
+    pthread_t *receiver_thread_ptr = &receiver_thread;
+
+    if(pthread_create(globe_thread_ptr, NULL, globe_work, &node) != 0){
         printf("Error during globe thread creation!\n");
         return 1;
     }
 
-    if(pthread_create(&sender_thread, NULL, sender_work, &node) != 0){
+    if(pthread_create(sender_thread_ptr, NULL, sender_work, &node) != 0){
         printf("Error during sender thread creation!\n");
         return 1;
     }
 
-    if(pthread_create(&receiver_thread, NULL, reciever_work, &node) != 0){
+    if(pthread_create(receiver_thread_ptr, NULL, reciever_work, &node) != 0){
         printf("Error during receiver thread creation!\n");
         return 1;
     }
