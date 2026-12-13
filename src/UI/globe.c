@@ -3,6 +3,8 @@
 #include <math.h>
 #include <time.h>
 #include <stddef.h>
+#include <node.h>
+#include "ui.h"
 
 #define WIDTH 64
 #define HEIGHT 32
@@ -229,24 +231,39 @@ static void render_globe(double rotation) {
 }
 
 /* Infinite rotating Earth animation */
-void globe_animation(void) {
+void globe_animation(int frame) {
+    double rotation = 2.0 * PI * frame / FRAME_COUNT;
+
+    render_globe(rotation);
+}
+
+
+//wrapper function for globe_animation()
+
+void *globe_work(void *arg){
+    Node *node = (Node *)arg;
 
     const struct timespec delay = {
-        .tv_sec = 0,
-        .tv_nsec = 100000000
+    .tv_sec = 0,
+    .tv_nsec = 100000000
     };
 
     int frame = 0;
 
-    while (1) {
+    atomic_bool *running_ptr = &node->running;
 
-        double rotation =
-            2.0 * PI * frame / FRAME_COUNT;
 
-        render_globe(rotation);
+    while(atomic_load(running_ptr)){
+        pthread_mutex_lock(&ui_mutex);
 
-        nanosleep(&delay, NULL);
+        globe_animation(frame);
 
+        pthread_mutex_unlock(&ui_mutex);
+        
         frame = (frame + 1) % FRAME_COUNT;
+
     }
+    
+
+    return NULL;
 }

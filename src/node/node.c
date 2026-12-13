@@ -144,7 +144,7 @@ int node_init(Node *node){
     if(reciever_create_t != 0){
         printf("Error during reciever thread creation\n");
         node_shutdown(node);
-        return 1;
+        return -1;
     }
 
     node->reciever_online = 1;
@@ -156,7 +156,7 @@ int node_init(Node *node){
         atomic_store(&node->running, false);
         node_shutdown(node);
 
-        return 1;
+        return -1;
     }
     node->sender_online = 1;
 
@@ -391,7 +391,7 @@ int node_shutdown(Node *node){
 //thread routine for send message
 void *sender_work(void *args){
     Node *node = (struct Node *)args;
-    if(node->running != 1){
+    if(!atomic_load(&node->running)){
         return NULL;
     }
 
@@ -414,7 +414,7 @@ void *sender_work(void *args){
         message[index_t] = '\0'; //null terminate
 
         if(strcmp(message, "exit") == 0){
-            atomic_store(&node->running, false);
+            node_shutdown(node);
             break;
         }
 

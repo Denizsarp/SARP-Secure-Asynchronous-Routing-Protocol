@@ -6,7 +6,9 @@
 #include <time.h>
 
 
-void globe_animation(void);
+void globe_animation(int frame);
+
+void *globe_work(void *arg);
 
 
 #endif

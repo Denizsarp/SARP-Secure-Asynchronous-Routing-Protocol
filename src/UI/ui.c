@@ -17,6 +17,9 @@
 #include "message_queue.h"
 #include "node.h"
 
+
+pthread_mutex_t ui_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 void log_display(Event *event){
     printf("%s ~ %s\n", event->message_time, event->message);
     return;

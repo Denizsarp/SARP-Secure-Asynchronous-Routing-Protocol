@@ -8,5 +8,7 @@
 
 void opening(void);
 
+void opening_work(void *arg);
+
 
 #endif
